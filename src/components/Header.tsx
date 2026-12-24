@@ -23,7 +23,7 @@ export function Header({ user, serverNick, hasAccess, onLogout }: HeaderProps) {
 
         {hasAccess && (
           <nav className="nav-links" aria-label="Main navigation">
-            <span className="nav-link active">Overview</span>
+            <span className="nav-link active">Knight Level</span>
           </nav>
         )}
 

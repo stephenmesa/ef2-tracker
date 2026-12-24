@@ -3,6 +3,12 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import {
+  createKlEntry,
+  deleteKlEntry,
+  isDatabaseConfigured,
+  listKlEntries,
+} from './db.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -14,6 +20,26 @@ const OAUTH_SCOPES = ['identify', 'guilds', 'guilds.members.read'];
 const SESSION_COOKIE = 'ef2_session';
 const STATE_COOKIE = 'ef2_oauth_state';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24; // 24 hours
+const ROLE_CACHE_TTL_MS = 1000 * 60 * 10; // 10 minutes
+const rateLimitByUser = new Map(); // discordUserId -> timestamp (ms)
+
+function logDiscordRateLimit(endpoint, res) {
+  const keys = [
+    'x-ratelimit-bucket',
+    'x-ratelimit-limit',
+    'x-ratelimit-remaining',
+    'x-ratelimit-reset',
+    'x-ratelimit-reset-after',
+    'x-ratelimit-scope',
+    'retry-after',
+  ];
+  const headers = {};
+  for (const key of keys) {
+    const val = res.headers.get(key);
+    if (val !== null) headers[key] = val;
+  }
+  console.log(`[Discord RateLimit] ${endpoint} (${res.status}):`, headers);
+}
 
 // In-memory session store (maps sessionId -> { accessToken, user, expiresAt })
 const sessions = new Map();
@@ -114,7 +140,7 @@ function getSessionFromRequest(req, sessionSecret) {
     sessions.delete(sessionId);
     return null;
   }
-  return { sessionId, ...session };
+  return session;
 }
 
 app.use(express.json());
@@ -124,6 +150,7 @@ app.get('/api/config', (_req, res) => {
   const cfg = getConfig();
   res.json({
     configured: cfg.configured,
+    dbConfigured: isDatabaseConfigured(),
     missing: cfg.missing,
     guildId: cfg.guildId && !cfg.guildId.startsWith('your_') ? cfg.guildId : '',
     roleId: cfg.roleId && !cfg.roleId.startsWith('your_') ? cfg.roleId : '',
@@ -201,6 +228,7 @@ app.get('/api/auth/callback', async (req, res) => {
         Authorization: `Bearer ${accessToken}`,
       },
     });
+    logDiscordRateLimit('/users/@me', userRes);
 
     if (!userRes.ok) {
       return res.redirect('/?auth_error=user_fetch_failed');
@@ -211,6 +239,7 @@ app.get('/api/auth/callback', async (req, res) => {
     const expiresAt = Date.now() + Math.min(SESSION_TTL_MS, (tokenData.expires_in || 3600) * 1000);
 
     sessions.set(sessionId, {
+      sessionId,
       accessToken,
       user: {
         id: user.id,
@@ -243,6 +272,137 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+async function fetchGuildCheck(session, targetGuildId, targetRoleId, { forceRefresh = false } = {}) {
+  const cached = session.guildCheckCache;
+  if (
+    !forceRefresh &&
+    cached &&
+    cached.guildId === targetGuildId &&
+    cached.roleId === targetRoleId &&
+    Date.now() - cached.checkedAt < ROLE_CACHE_TTL_MS
+  ) {
+    return { status: 200, guildCheck: cached.data };
+  }
+
+  const rateLimitedUntil = rateLimitByUser.get(session.user.id) || 0;
+  if (Date.now() < rateLimitedUntil) {
+    if (cached && cached.guildId === targetGuildId && cached.roleId === targetRoleId) {
+      return { status: 200, guildCheck: cached.data };
+    }
+    const waitSec = Math.ceil((rateLimitedUntil - Date.now()) / 1000);
+    return {
+      status: 429,
+      error: `Discord rate limit active. Please wait ${waitSec}s before trying again.`,
+    };
+  }
+
+  // Deduplicate concurrent requests (e.g. React StrictMode double-mount)
+  if (
+    session.pendingGuildCheck &&
+    session.pendingGuildCheck.guildId === targetGuildId &&
+    session.pendingGuildCheck.roleId === targetRoleId
+  ) {
+    return session.pendingGuildCheck.promise;
+  }
+
+  const promise = (async () => {
+    const memberRes = await fetch(
+      `${DISCORD_API_BASE}/users/@me/guilds/${encodeURIComponent(targetGuildId)}/member`,
+      {
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+      }
+    );
+    logDiscordRateLimit(`/users/@me/guilds/${targetGuildId}/member`, memberRes);
+
+    if (memberRes.status === 401) {
+      return { status: 401 };
+    }
+
+    if (memberRes.status === 429) {
+      let retryAfterSec = 10;
+      const detail = await memberRes.text();
+      try {
+        const parsed = JSON.parse(detail);
+        if (typeof parsed.retry_after === 'number' && parsed.retry_after > 0) {
+          retryAfterSec = parsed.retry_after;
+        }
+      } catch {
+        // Ignore JSON parse failure
+      }
+      rateLimitByUser.set(session.user.id, Date.now() + Math.ceil(retryAfterSec * 1000));
+
+      if (cached && cached.guildId === targetGuildId && cached.roleId === targetRoleId) {
+        return { status: 200, guildCheck: cached.data };
+      }
+      return {
+        status: 429,
+        error: `Discord rate limited this check. Please wait ${Math.ceil(retryAfterSec)}s and try again.`,
+      };
+    }
+
+    if (memberRes.status === 404) {
+      const data = {
+        guildId: targetGuildId,
+        roleId: targetRoleId,
+        guild: null,
+        inGuild: false,
+        hasRole: false,
+        roles: [],
+        nick: null,
+        joinedAt: null,
+      };
+      session.guildCheckCache = {
+        guildId: targetGuildId,
+        roleId: targetRoleId,
+        data,
+        checkedAt: Date.now(),
+      };
+      return { status: 200, guildCheck: data };
+    }
+
+    if (!memberRes.ok) {
+      const detail = await memberRes.text();
+      return {
+        status: 502,
+        error: `Discord API error (${memberRes.status}): ${detail}`,
+      };
+    }
+
+    const member = await memberRes.json();
+    const roles = Array.isArray(member.roles) ? member.roles : [];
+    const hasRole = roles.includes(targetRoleId);
+
+    const data = {
+      guildId: targetGuildId,
+      roleId: targetRoleId,
+      guild: null,
+      inGuild: true,
+      hasRole,
+      roles,
+      nick: member.nick || null,
+      joinedAt: member.joined_at || null,
+    };
+
+    session.guildCheckCache = {
+      guildId: targetGuildId,
+      roleId: targetRoleId,
+      data,
+      checkedAt: Date.now(),
+    };
+
+    return { status: 200, guildCheck: data };
+  })();
+
+  session.pendingGuildCheck = { guildId: targetGuildId, roleId: targetRoleId, promise };
+  try {
+    return await promise;
+  } finally {
+    if (session.pendingGuildCheck?.promise === promise) {
+      session.pendingGuildCheck = null;
+    }
+  }
+}
+
 // Returns authenticated user and their role verification status in the target guild
 app.get('/api/me', async (req, res) => {
   const cfg = getConfig();
@@ -268,80 +428,30 @@ app.get('/api/me', async (req, res) => {
     });
   }
 
-  try {
-    // Fetch user's guilds and specific guild member record in parallel
-    const [guildsRes, memberRes] = await Promise.all([
-      fetch(`${DISCORD_API_BASE}/users/@me/guilds`, {
-        headers: { Authorization: `Bearer ${session.accessToken}` },
-      }),
-      fetch(`${DISCORD_API_BASE}/users/@me/guilds/${encodeURIComponent(targetGuildId)}/member`, {
-        headers: { Authorization: `Bearer ${session.accessToken}` },
-      }),
-    ]);
+  const forceRefresh = req.query.refresh === '1';
 
-    if (guildsRes.status === 401 || memberRes.status === 401) {
+  try {
+    const result = await fetchGuildCheck(session, targetGuildId, targetRoleId, { forceRefresh });
+
+    if (result.status === 401) {
       sessions.delete(session.sessionId);
       clearCookie(res, SESSION_COOKIE);
       return res.status(401).json({ authenticated: false });
     }
 
-    let guildInfo = null;
-    if (guildsRes.ok) {
-      const guilds = await guildsRes.json();
-      const match = guilds.find((g) => g.id === targetGuildId);
-      if (match) {
-        guildInfo = {
-          id: match.id,
-          name: match.name,
-          icon: match.icon,
-        };
-      }
-    }
-
-    if (memberRes.status === 404) {
-      return res.json({
-        authenticated: true,
-        user: session.user,
-        guildCheck: {
-          guildId: targetGuildId,
-          roleId: targetRoleId,
-          guild: guildInfo,
-          inGuild: false,
-          hasRole: false,
-          roles: [],
-          nick: null,
-          joinedAt: null,
-        },
-      });
-    }
-
-    if (!memberRes.ok) {
-      const detail = await memberRes.text();
-      return res.status(502).json({
+    if (result.status !== 200) {
+      return res.status(result.status).json({
         authenticated: true,
         user: session.user,
         guildCheck: null,
-        error: `Discord API error (${memberRes.status}): ${detail}`,
+        error: result.error,
       });
     }
-
-    const member = await memberRes.json();
-    const roles = Array.isArray(member.roles) ? member.roles : [];
-    const hasRole = roles.includes(targetRoleId);
 
     return res.json({
       authenticated: true,
       user: session.user,
-      guildCheck: {
-        guildId: targetGuildId,
-        roleId: targetRoleId,
-        guild: guildInfo,
-        inGuild: true,
-        hasRole,
-        roles,
-        nick: member.nick || null,
-        joinedAt: member.joined_at || null,
-      },
+      guildCheck: result.guildCheck,
     });
   } catch (err) {
     console.error('Error checking guild role:', err);
@@ -351,6 +461,121 @@ app.get('/api/me', async (req, res) => {
       guildCheck: null,
       error: 'Failed to contact Discord API.',
     });
+  }
+});
+
+// Middleware: requires authenticated Discord session + verified server role
+async function requireAuthorizedMember(req, res, next) {
+  const cfg = getConfig();
+  const session = getSessionFromRequest(req, cfg.sessionSecret);
+
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required.' });
+  }
+
+  if (!cfg.guildId || !cfg.roleId || cfg.guildId.startsWith('your_') || cfg.roleId.startsWith('your_')) {
+    return res.status(503).json({ error: 'Server role verification is not configured.' });
+  }
+
+  try {
+    const result = await fetchGuildCheck(session, cfg.guildId, cfg.roleId);
+
+    if (result.status === 401) {
+      sessions.delete(session.sessionId);
+      clearCookie(res, SESSION_COOKIE);
+      return res.status(401).json({ error: 'Session expired.' });
+    }
+
+    if (result.status !== 200) {
+      return res.status(result.status).json({ error: result.error || 'Failed to verify Discord server role.' });
+    }
+
+    if (!result.guildCheck.inGuild || !result.guildCheck.hasRole) {
+      return res.status(403).json({ error: 'Required Discord server role not found.' });
+    }
+
+    req.auth = session;
+    return next();
+  } catch (err) {
+    console.error('Role verification error:', err);
+    return res.status(500).json({ error: 'Failed to verify Discord server role.' });
+  }
+}
+
+// List Knight Level entries for the authenticated user
+app.get('/api/kl', requireAuthorizedMember, async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({ error: 'DATABASE_URL is not configured.' });
+  }
+  try {
+    const entries = await listKlEntries(req.auth.user.id);
+    res.json({ entries });
+  } catch (err) {
+    console.error('Error listing KL entries:', err);
+    res.status(500).json({ error: 'Failed to load Knight Level entries.' });
+  }
+});
+
+// Create a new Knight Level entry
+app.post('/api/kl', requireAuthorizedMember, async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({ error: 'DATABASE_URL is not configured.' });
+  }
+
+  const rawLevel = req.body?.knightLevel;
+  const knightLevel = Number(rawLevel);
+  if (!Number.isInteger(knightLevel) || knightLevel < 1 || knightLevel > 1_000_000) {
+    return res.status(400).json({ error: 'Knight Level must be a positive whole number.' });
+  }
+
+  const rawNote = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+  if (rawNote.length > 200) {
+    return res.status(400).json({ error: 'Note must be 200 characters or fewer.' });
+  }
+
+  let recordedAt = null;
+  if (typeof req.body?.recordedAt === 'string' && req.body.recordedAt.trim()) {
+    const parsed = new Date(req.body.recordedAt);
+    if (Number.isNaN(parsed.getTime())) {
+      return res.status(400).json({ error: 'Invalid recordedAt timestamp.' });
+    }
+    recordedAt = parsed.toISOString();
+  }
+
+  try {
+    const entry = await createKlEntry({
+      discordUserId: req.auth.user.id,
+      knightLevel,
+      note: rawNote || null,
+      recordedAt,
+    });
+    res.status(201).json({ entry });
+  } catch (err) {
+    console.error('Error creating KL entry:', err);
+    res.status(500).json({ error: 'Failed to save Knight Level entry.' });
+  }
+});
+
+// Delete a Knight Level entry owned by the authenticated user
+app.delete('/api/kl/:id', requireAuthorizedMember, async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({ error: 'DATABASE_URL is not configured.' });
+  }
+
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    return res.status(400).json({ error: 'Invalid entry ID.' });
+  }
+
+  try {
+    const deleted = await deleteKlEntry(id, req.auth.user.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Entry not found.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error deleting KL entry:', err);
+    res.status(500).json({ error: 'Failed to delete Knight Level entry.' });
   }
 });
 

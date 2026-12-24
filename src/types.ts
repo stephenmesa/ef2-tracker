@@ -1,5 +1,6 @@
 export interface AppConfig {
   configured: boolean;
+  dbConfigured: boolean;
   missing: string[];
   guildId: string;
   roleId: string;
@@ -36,4 +37,12 @@ export interface MeResponse {
   user?: DiscordUser;
   guildCheck?: GuildCheck | null;
   error?: string;
+}
+
+export interface KlEntry {
+  id: number;
+  discordUserId: string;
+  knightLevel: number;
+  note: string | null;
+  recordedAt: string;
 }

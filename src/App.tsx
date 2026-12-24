@@ -5,7 +5,7 @@ import { Header } from './components/Header';
 import { SetupBanner } from './components/SetupBanner';
 import { LoginCard } from './components/LoginCard';
 import { AccessDenied } from './components/AccessDenied';
-import { MainPlaceholder } from './components/MainPlaceholder';
+import { KlTracker } from './components/KlTracker';
 
 export default function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -13,10 +13,11 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const loadMe = useCallback(async () => {
+  const loadMe = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const res = await fetch('/api/me');
+      const url = forceRefresh ? '/api/me?refresh=1' : '/api/me';
+      const res = await fetch(url);
       if (res.status === 401) {
         setMe({ authenticated: false });
         return;
@@ -98,11 +99,11 @@ export default function App() {
             guildCheck={me?.guildCheck ?? null}
             apiError={me?.error}
             loading={loading}
-            onRefresh={loadMe}
+            onRefresh={() => void loadMe(true)}
             onLogout={handleLogout}
           />
         ) : (
-          <MainPlaceholder />
+          <KlTracker dbConfigured={config?.dbConfigured ?? false} />
         )}
       </main>
     </div>
