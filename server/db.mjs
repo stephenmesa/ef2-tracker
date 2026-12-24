@@ -69,6 +69,26 @@ export async function ensureSchema() {
       );
       CREATE INDEX IF NOT EXISTS idx_kl_entries_user_recorded
         ON kl_entries (discord_user_id, recorded_at DESC, id DESC);
+      CREATE TABLE IF NOT EXISTS sr_entries (
+        id BIGSERIAL PRIMARY KEY,
+        discord_user_id TEXT NOT NULL,
+        mpm DOUBLE PRECISION NOT NULL CHECK (mpm > 0),
+        total_medals DOUBLE PRECISION,
+        note TEXT,
+        recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      ALTER TABLE sr_entries ALTER COLUMN total_medals DROP NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_sr_entries_user_recorded
+        ON sr_entries (discord_user_id, recorded_at DESC, id DESC);
+      CREATE TABLE IF NOT EXISTS medal_entries (
+        id BIGSERIAL PRIMARY KEY,
+        discord_user_id TEXT NOT NULL,
+        total_medals DOUBLE PRECISION NOT NULL CHECK (total_medals > 0),
+        note TEXT,
+        recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_medal_entries_user_recorded
+        ON medal_entries (discord_user_id, recorded_at DESC, id DESC);
     `);
     initialized = true;
   })();
@@ -134,7 +154,15 @@ export async function getLatestKnownDiscordUserId() {
   await ensureSchema();
   const db = getPool();
   const { rows } = await db.query(
-    `SELECT discord_user_id FROM kl_entries ORDER BY recorded_at DESC, id DESC LIMIT 1`
+    `SELECT discord_user_id FROM (
+       SELECT discord_user_id, recorded_at FROM kl_entries
+       UNION ALL
+       SELECT discord_user_id, recorded_at FROM sr_entries
+       UNION ALL
+       SELECT discord_user_id, recorded_at FROM medal_entries
+     ) combined
+     ORDER BY recorded_at DESC
+     LIMIT 1`
   );
   return rows[0]?.discord_user_id || null;
 }
@@ -144,6 +172,136 @@ export async function deleteAllKlEntriesForUser(discordUserId) {
   const db = getPool();
   const result = await db.query(
     `DELETE FROM kl_entries WHERE discord_user_id = $1`,
+    [discordUserId]
+  );
+  return result.rowCount;
+}
+
+function mapSrRow(row) {
+  return {
+    id: Number(row.id),
+    discordUserId: row.discord_user_id,
+    mpm: Number(row.mpm),
+    totalMedals: row.total_medals !== null ? Number(row.total_medals) : null,
+    note: row.note || null,
+    recordedAt:
+      row.recorded_at instanceof Date
+        ? row.recorded_at.toISOString()
+        : String(row.recorded_at),
+  };
+}
+
+export async function listSrEntries(discordUserId) {
+  await ensureSchema();
+  const db = getPool();
+  const { rows } = await db.query(
+    `SELECT id, discord_user_id, mpm, total_medals, note, recorded_at
+     FROM sr_entries
+     WHERE discord_user_id = $1
+     ORDER BY recorded_at DESC, id DESC`,
+    [discordUserId]
+  );
+  return rows.map(mapSrRow);
+}
+
+export async function createSrEntry({
+  discordUserId,
+  mpm,
+  totalMedals = null,
+  note,
+  recordedAt,
+}) {
+  await ensureSchema();
+  const db = getPool();
+  const { rows } = await db.query(
+    `INSERT INTO sr_entries (discord_user_id, mpm, total_medals, note, recorded_at)
+     VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, NOW()))
+     RETURNING id, discord_user_id, mpm, total_medals, note, recorded_at`,
+    [discordUserId, mpm, totalMedals, note || null, recordedAt || null]
+  );
+  return mapSrRow(rows[0]);
+}
+
+export async function deleteSrEntry(id, discordUserId) {
+  await ensureSchema();
+  const db = getPool();
+  const result = await db.query(
+    `DELETE FROM sr_entries
+     WHERE id = $1 AND discord_user_id = $2`,
+    [id, discordUserId]
+  );
+  return result.rowCount > 0;
+}
+
+function mapMedalRow(row) {
+  return {
+    id: Number(row.id),
+    discordUserId: row.discord_user_id,
+    totalMedals: Number(row.total_medals),
+    note: row.note || null,
+    recordedAt:
+      row.recorded_at instanceof Date
+        ? row.recorded_at.toISOString()
+        : String(row.recorded_at),
+  };
+}
+
+export async function listMedalEntries(discordUserId) {
+  await ensureSchema();
+  const db = getPool();
+  const { rows } = await db.query(
+    `SELECT id, discord_user_id, total_medals, note, recorded_at
+     FROM medal_entries
+     WHERE discord_user_id = $1
+     ORDER BY recorded_at DESC, id DESC`,
+    [discordUserId]
+  );
+  return rows.map(mapMedalRow);
+}
+
+export async function createMedalEntry({
+  discordUserId,
+  totalMedals,
+  note,
+  recordedAt,
+}) {
+  await ensureSchema();
+  const db = getPool();
+  const { rows } = await db.query(
+    `INSERT INTO medal_entries (discord_user_id, total_medals, note, recorded_at)
+     VALUES ($1, $2, $3, COALESCE($4::timestamptz, NOW()))
+     RETURNING id, discord_user_id, total_medals, note, recorded_at`,
+    [discordUserId, totalMedals, note || null, recordedAt || null]
+  );
+  return mapMedalRow(rows[0]);
+}
+
+export async function deleteMedalEntry(id, discordUserId) {
+  await ensureSchema();
+  const db = getPool();
+  const result = await db.query(
+    `DELETE FROM medal_entries
+     WHERE id = $1 AND discord_user_id = $2`,
+    [id, discordUserId]
+  );
+  return result.rowCount > 0;
+}
+
+export async function deleteAllMedalEntriesForUser(discordUserId) {
+  await ensureSchema();
+  const db = getPool();
+  const result = await db.query(
+    `DELETE FROM medal_entries WHERE discord_user_id = $1`,
+    [discordUserId]
+  );
+  return result.rowCount;
+}
+
+export async function deleteAllSrEntriesForUser(discordUserId) {
+  await ensureSchema();
+  const db = getPool();
+  const result = await db.query(
+    `DELETE FROM sr_entries WHERE discord_user_id = $1`,
     [discordUserId]
   );
   return result.rowCount;

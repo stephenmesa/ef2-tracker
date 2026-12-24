@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
-import type { AppConfig, MeResponse } from './types';
+import type { ActiveTab, AppConfig, MeResponse } from './types';
 import { Header } from './components/Header';
 import { SetupBanner } from './components/SetupBanner';
 import { LoginCard } from './components/LoginCard';
 import { AccessDenied } from './components/AccessDenied';
 import { KlTracker } from './components/KlTracker';
+import { Ef2MetricTracker } from './components/Ef2MetricTracker';
 
 export default function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [me, setMe] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('kl');
 
   const loadMe = useCallback(async (forceRefresh = false) => {
     setLoading(true);
@@ -69,6 +71,8 @@ export default function App() {
         user={isAuthenticated ? me?.user : undefined}
         serverNick={me?.guildCheck?.nick}
         hasAccess={hasAccess}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
         onLogout={handleLogout}
       />
 
@@ -102,8 +106,20 @@ export default function App() {
             onRefresh={() => void loadMe(true)}
             onLogout={handleLogout}
           />
-        ) : (
+        ) : activeTab === 'kl' ? (
           <KlTracker dbConfigured={config?.dbConfigured ?? false} />
+        ) : activeTab === 'sr' ? (
+          <Ef2MetricTracker
+            key="sr"
+            mode="sr"
+            dbConfigured={config?.dbConfigured ?? false}
+          />
+        ) : (
+          <Ef2MetricTracker
+            key="medals"
+            mode="medals"
+            dbConfigured={config?.dbConfigured ?? false}
+          />
         )}
       </main>
     </div>

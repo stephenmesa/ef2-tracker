@@ -127,12 +127,19 @@ body {
 .nav-link {
   padding: 7px 14px;
   border-radius: 8px;
+  font-family: var(--font-sans);
   font-size: 0.86rem;
   font-weight: 700;
   color: var(--text-muted);
-  text-decoration: none;
+  background: transparent;
   border: 1.5px solid transparent;
+  cursor: pointer;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.nav-link:hover {
+  color: var(--text);
 }
 
 .nav-link.active {
@@ -491,6 +498,54 @@ body {
   align-items: end;
 }
 
+.sr-form {
+  display: grid;
+  grid-template-columns: 160px 160px 1fr auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.chart-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.metric-toggle {
+  display: inline-flex;
+  background: var(--bg-deep);
+  border: 1.5px solid var(--border-dark);
+  border-radius: 8px;
+  padding: 2px;
+}
+
+.metric-btn {
+  padding: 5px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.metric-btn.active {
+  background: linear-gradient(180deg, var(--bg-tab-top) 0%, var(--bg-tab) 100%);
+  color: var(--text-gold);
+}
+
+.sr-total-pill {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #6ee77a;
+  background: rgba(30, 168, 68, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  padding: 3px 9px;
+  border-radius: 6px;
+}
+
 .field label {
   display: block;
   font-size: 0.78rem;
@@ -694,7 +749,8 @@ body {
     grid-template-columns: 1fr;
   }
 
-  .kl-form {
+  .kl-form,
+  .sr-form {
     grid-template-columns: 1fr;
   }
 

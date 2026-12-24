@@ -5,9 +5,15 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import {
   createKlEntry,
+  createMedalEntry,
+  createSrEntry,
   deleteKlEntry,
+  deleteMedalEntry,
+  deleteSrEntry,
   isDatabaseConfigured,
   listKlEntries,
+  listMedalEntries,
+  listSrEntries,
 } from './db.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -576,6 +582,158 @@ app.delete('/api/kl/:id', requireAuthorizedMember, async (req, res) => {
   } catch (err) {
     console.error('Error deleting KL entry:', err);
     res.status(500).json({ error: 'Failed to delete Knight Level entry.' });
+  }
+});
+
+// List Soul Rest (SR) MPM & Total Medals entries
+app.get('/api/sr', requireAuthorizedMember, async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({ error: 'DATABASE_URL is not configured.' });
+  }
+  try {
+    const entries = await listSrEntries(req.auth.user.id);
+    res.json({ entries });
+  } catch (err) {
+    console.error('Error listing SR entries:', err);
+    res.status(500).json({ error: 'Failed to load Soul Rest entries.' });
+  }
+});
+
+// Create a new Soul Rest (SR) MPM entry
+app.post('/api/sr', requireAuthorizedMember, async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({ error: 'DATABASE_URL is not configured.' });
+  }
+
+  const mpm = Number(req.body?.mpm);
+  if (!Number.isFinite(mpm) || mpm <= 0) {
+    return res.status(400).json({ error: 'SR MPM must be a positive number.' });
+  }
+
+  const rawNote = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+  if (rawNote.length > 200) {
+    return res.status(400).json({ error: 'Note must be 200 characters or fewer.' });
+  }
+
+  let recordedAt = null;
+  if (typeof req.body?.recordedAt === 'string' && req.body.recordedAt.trim()) {
+    const parsed = new Date(req.body.recordedAt);
+    if (Number.isNaN(parsed.getTime())) {
+      return res.status(400).json({ error: 'Invalid recordedAt timestamp.' });
+    }
+    recordedAt = parsed.toISOString();
+  }
+
+  try {
+    const entry = await createSrEntry({
+      discordUserId: req.auth.user.id,
+      mpm,
+      note: rawNote || null,
+      recordedAt,
+    });
+    res.status(201).json({ entry });
+  } catch (err) {
+    console.error('Error creating SR entry:', err);
+    res.status(500).json({ error: 'Failed to save Soul Rest entry.' });
+  }
+});
+
+// Delete a Soul Rest entry owned by the authenticated user
+app.delete('/api/sr/:id', requireAuthorizedMember, async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({ error: 'DATABASE_URL is not configured.' });
+  }
+
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    return res.status(400).json({ error: 'Invalid entry ID.' });
+  }
+
+  try {
+    const deleted = await deleteSrEntry(id, req.auth.user.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Entry not found.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error deleting SR entry:', err);
+    res.status(500).json({ error: 'Failed to delete Soul Rest entry.' });
+  }
+});
+
+// List Total Medals entries
+app.get('/api/medals', requireAuthorizedMember, async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({ error: 'DATABASE_URL is not configured.' });
+  }
+  try {
+    const entries = await listMedalEntries(req.auth.user.id);
+    res.json({ entries });
+  } catch (err) {
+    console.error('Error listing medal entries:', err);
+    res.status(500).json({ error: 'Failed to load Total Medals history.' });
+  }
+});
+
+// Create a new Total Medals entry
+app.post('/api/medals', requireAuthorizedMember, async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({ error: 'DATABASE_URL is not configured.' });
+  }
+
+  const totalMedals = Number(req.body?.totalMedals);
+  if (!Number.isFinite(totalMedals) || totalMedals <= 0) {
+    return res.status(400).json({ error: 'Total medals must be a positive number.' });
+  }
+
+  const rawNote = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+  if (rawNote.length > 200) {
+    return res.status(400).json({ error: 'Note must be 200 characters or fewer.' });
+  }
+
+  let recordedAt = null;
+  if (typeof req.body?.recordedAt === 'string' && req.body.recordedAt.trim()) {
+    const parsed = new Date(req.body.recordedAt);
+    if (Number.isNaN(parsed.getTime())) {
+      return res.status(400).json({ error: 'Invalid recordedAt timestamp.' });
+    }
+    recordedAt = parsed.toISOString();
+  }
+
+  try {
+    const entry = await createMedalEntry({
+      discordUserId: req.auth.user.id,
+      totalMedals,
+      note: rawNote || null,
+      recordedAt,
+    });
+    res.status(201).json({ entry });
+  } catch (err) {
+    console.error('Error creating medal entry:', err);
+    res.status(500).json({ error: 'Failed to save Total Medals entry.' });
+  }
+});
+
+// Delete a Total Medals entry owned by the authenticated user
+app.delete('/api/medals/:id', requireAuthorizedMember, async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.status(503).json({ error: 'DATABASE_URL is not configured.' });
+  }
+
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    return res.status(400).json({ error: 'Invalid entry ID.' });
+  }
+
+  try {
+    const deleted = await deleteMedalEntry(id, req.auth.user.id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Entry not found.' });
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error deleting medal entry:', err);
+    res.status(500).json({ error: 'Failed to delete Total Medals entry.' });
   }
 });
 

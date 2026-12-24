@@ -1,15 +1,24 @@
 import { LogOut } from 'lucide-react';
-import type { DiscordUser } from '../types';
+import type { ActiveTab, DiscordUser } from '../types';
 import { getDiscordAvatarUrl, getDiscordDisplayName } from '../utils/discord';
 
 interface HeaderProps {
   user?: DiscordUser;
   serverNick?: string | null;
   hasAccess: boolean;
+  activeTab: ActiveTab;
+  onSelectTab: (tab: ActiveTab) => void;
   onLogout: () => void;
 }
 
-export function Header({ user, serverNick, hasAccess, onLogout }: HeaderProps) {
+export function Header({
+  user,
+  serverNick,
+  hasAccess,
+  activeTab,
+  onSelectTab,
+  onLogout,
+}: HeaderProps) {
   return (
     <header className="top-nav">
       <div className="top-nav-inner">
@@ -23,7 +32,27 @@ export function Header({ user, serverNick, hasAccess, onLogout }: HeaderProps) {
 
         {hasAccess && (
           <nav className="nav-links" aria-label="Main navigation">
-            <span className="nav-link active">Knight Level</span>
+            <button
+              type="button"
+              className={`nav-link ${activeTab === 'kl' ? 'active' : ''}`}
+              onClick={() => onSelectTab('kl')}
+            >
+              Knight Level
+            </button>
+            <button
+              type="button"
+              className={`nav-link ${activeTab === 'sr' ? 'active' : ''}`}
+              onClick={() => onSelectTab('sr')}
+            >
+              Soul Rest
+            </button>
+            <button
+              type="button"
+              className={`nav-link ${activeTab === 'medals' ? 'active' : ''}`}
+              onClick={() => onSelectTab('medals')}
+            >
+              Total Medals
+            </button>
           </nav>
         )}
 

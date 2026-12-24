@@ -46,3 +46,22 @@ export interface KlEntry {
   note: string | null;
   recordedAt: string;
 }
+
+export interface SrEntry {
+  id: number;
+  discordUserId: string;
+  mpm: number;
+  totalMedals: number | null;
+  note: string | null;
+  recordedAt: string;
+}
+
+export interface MedalEntry {
+  id: number;
+  discordUserId: string;
+  totalMedals: number;
+  note: string | null;
+  recordedAt: string;
+}
+
+export type ActiveTab = 'kl' | 'sr' | 'medals';
