@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
   Plus,
   Shield,
   Trash2,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import type { KlEntry } from '../types';
 
@@ -300,6 +303,8 @@ export function KlTracker({ dbConfigured }: KlTrackerProps) {
 
   const [klInput, setKlInput] = useState('');
   const [noteInput, setNoteInput] = useState('');
+  const [showLogForm, setShowLogForm] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
 
   const loadEntries = useCallback(async () => {
     if (!dbConfigured) {
@@ -356,6 +361,7 @@ export function KlTracker({ dbConfigured }: KlTrackerProps) {
       setEntries((prev) => [data.entry, ...prev]);
       setKlInput('');
       setNoteInput('');
+      setShowLogForm(false);
     } catch {
       setError('Could not reach the server to save Knight Level.');
     } finally {
@@ -438,57 +444,71 @@ export function KlTracker({ dbConfigured }: KlTrackerProps) {
         </div>
       </div>
 
-      {/* Log New KL Form */}
-      <div className="card">
-        <div className="section-header">
-          <div className="section-title">
-            <Shield size={18} style={{ color: 'var(--text-gold)' }} />
-            <h2>Log Knight Level</h2>
+      {/* Log New KL Form (toggled by + Log KL button) */}
+      {showLogForm && (
+        <div className="card">
+          <div className="section-header">
+            <div className="section-title">
+              <Shield size={18} style={{ color: 'var(--text-gold)' }} />
+              <h2>Log Knight Level</h2>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {latestKl !== null && (
+                <span className="section-hint">Last recorded: KL {latestKl}</span>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-icon"
+                onClick={() => setShowLogForm(false)}
+                aria-label="Close Log Knight Level form"
+                title="Close"
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
-          {latestKl !== null && (
-            <span className="section-hint">Last recorded: KL {latestKl}</span>
-          )}
+
+          <form className="kl-form" onSubmit={handleSubmit}>
+            <div className="field">
+              <label htmlFor="kl-input">Knight Level (KL)</label>
+              <input
+                id="kl-input"
+                type="number"
+                min={1}
+                step={1}
+                required
+                autoFocus
+                disabled={!dbConfigured || saving}
+                placeholder={latestKl ? String(latestKl + 1) : 'e.g. 120'}
+                value={klInput}
+                onChange={(e) => setKlInput(e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="kl-note">Note (optional)</label>
+              <input
+                id="kl-note"
+                type="text"
+                maxLength={200}
+                disabled={!dbConfigured || saving}
+                placeholder="e.g. After spirit rest / event push"
+                value={noteInput}
+                onChange={(e) => setNoteInput(e.target.value)}
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="btn btn-green"
+              disabled={!dbConfigured || saving}
+            >
+              <Plus size={16} />
+              {saving ? 'Saving...' : 'Save KL'}
+            </button>
+          </form>
         </div>
-
-        <form className="kl-form" onSubmit={handleSubmit}>
-          <div className="field">
-            <label htmlFor="kl-input">Knight Level (KL)</label>
-            <input
-              id="kl-input"
-              type="number"
-              min={1}
-              step={1}
-              required
-              disabled={!dbConfigured || saving}
-              placeholder={latestKl ? String(latestKl + 1) : 'e.g. 120'}
-              value={klInput}
-              onChange={(e) => setKlInput(e.target.value)}
-            />
-          </div>
-
-          <div className="field">
-            <label htmlFor="kl-note">Note (optional)</label>
-            <input
-              id="kl-note"
-              type="text"
-              maxLength={200}
-              disabled={!dbConfigured || saving}
-              placeholder="e.g. After spirit rest / event push"
-              value={noteInput}
-              onChange={(e) => setNoteInput(e.target.value)}
-            />
-          </div>
-
-          <button
-            type="submit"
-            className="btn btn-green"
-            disabled={!dbConfigured || saving}
-          >
-            <Plus size={16} />
-            {saving ? 'Saving...' : 'Save KL'}
-          </button>
-        </form>
-      </div>
+      )}
 
       {/* Progression Chart */}
       <div className="card">
@@ -497,64 +517,89 @@ export function KlTracker({ dbConfigured }: KlTrackerProps) {
             <TrendingUp size={18} style={{ color: 'var(--text-gold)' }} />
             <h2>KL Progression</h2>
           </div>
+          {!showLogForm && (
+            <button
+              type="button"
+              className="btn btn-green btn-sm"
+              onClick={() => setShowLogForm(true)}
+              disabled={!dbConfigured}
+            >
+              <Plus size={14} />
+              Log KL
+            </button>
+          )}
         </div>
         <KlProgressionChart entries={entries} />
       </div>
 
-      {/* History List */}
+      {/* Collapsible History List (collapsed by default) */}
       <div className="card">
-        <div className="section-header">
-          <div className="section-title">
+        <button
+          type="button"
+          className={`collapse-toggle ${showHistory ? 'is-open' : ''}`}
+          onClick={() => setShowHistory((prev) => !prev)}
+          aria-expanded={showHistory}
+        >
+          <span className="section-title">
+            {showHistory ? (
+              <ChevronDown size={18} style={{ color: 'var(--text-gold)' }} />
+            ) : (
+              <ChevronRight size={18} style={{ color: 'var(--text-gold)' }} />
+            )}
             <h2>History</h2>
-          </div>
+          </span>
           <span className="section-hint">
             {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
           </span>
-        </div>
+        </button>
 
-        {loading ? (
-          <div className="kl-empty">Loading Knight Level history...</div>
-        ) : entries.length === 0 ? (
-          <div className="kl-empty">
-            No Knight Level entries yet. Log your current KL above to start tracking!
-          </div>
-        ) : (
-          <div className="kl-history-list">
-            {entries.map((entry, idx) => {
-              const prev = entries[idx + 1];
-              const delta = prev ? entry.knightLevel - prev.knightLevel : null;
-              return (
-                <div key={entry.id} className="kl-row">
-                  <div className="kl-row-main">
-                    <span className="kl-badge">KL {entry.knightLevel}</span>
-                    {delta !== null && delta !== 0 && (
-                      <span
-                        className={`kl-delta ${
-                          delta > 0 ? 'kl-delta-up' : 'kl-delta-down'
-                        }`}
-                      >
-                        {delta > 0 ? `+${delta}` : delta}
-                      </span>
-                    )}
-                    {entry.note && <span className="kl-note">{entry.note}</span>}
-                  </div>
+        {showHistory && (
+          <div className="collapse-body">
+            {loading ? (
+              <div className="kl-empty">Loading Knight Level history...</div>
+            ) : entries.length === 0 ? (
+              <div className="kl-empty">
+                No Knight Level entries yet. Click &ldquo;Log KL&rdquo; above to start tracking!
+              </div>
+            ) : (
+              <div className="kl-history-list">
+                {entries.map((entry, idx) => {
+                  const prev = entries[idx + 1];
+                  const delta = prev ? entry.knightLevel - prev.knightLevel : null;
+                  return (
+                    <div key={entry.id} className="kl-row">
+                      <div className="kl-row-main">
+                        <span className="kl-badge">KL {entry.knightLevel}</span>
+                        {delta !== null && delta !== 0 && (
+                          <span
+                            className={`kl-delta ${
+                              delta > 0 ? 'kl-delta-up' : 'kl-delta-down'
+                            }`}
+                          >
+                            {delta > 0 ? `+${delta}` : delta}
+                          </span>
+                        )}
+                        {entry.note && <span className="kl-note">{entry.note}</span>}
+                      </div>
 
-                  <div className="kl-row-meta">
-                    <span className="kl-date">{formatDateTime(entry.recordedAt)}</span>
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-icon"
-                      onClick={() => void handleDelete(entry.id)}
-                      disabled={deletingId === entry.id}
-                      title="Delete entry"
-                      aria-label={`Delete KL ${entry.knightLevel} entry`}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                      <div className="kl-row-meta">
+                        <span className="kl-date">{formatDateTime(entry.recordedAt)}</span>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-icon"
+                          onClick={() => void handleDelete(entry.id)}
+                          disabled={deletingId === entry.id}
+                          title="Delete entry"
+                          aria-label={`Delete KL ${entry.knightLevel} entry`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
